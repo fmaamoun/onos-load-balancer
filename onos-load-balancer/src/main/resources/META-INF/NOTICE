@@ -1,0 +1,8 @@
+The ONOS application was adapted from the ONOS application archetype.
+Copyright 2016 Open Networking Laboratory.
+
+The ONOS Maven plugin supplies the application and feature descriptor templates.
+Copyright 2015-2016 Open Networking Laboratory.
+
+The original ONOS material is licensed under the Apache License, Version 2.0.
+The license text is included in LICENSE.Apache-2.0.

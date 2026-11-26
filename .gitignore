@@ -1,5 +1,7 @@
 # Compiled class file
 *.class
+/onos-load-balancer/target/
+*.iml
 
 # Log file
 *.log
@@ -16,6 +18,7 @@
 *.nar
 *.ear
 *.zip
+!/1kb.zip
 *.tar.gz
 *.rar
 
