@@ -1,6 +1,7 @@
 # Compiled class file
 *.class
 /onos-load-balancer/target/
+__pycache__/
 *.iml
 
 # Log file
