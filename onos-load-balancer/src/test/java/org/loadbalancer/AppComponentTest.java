@@ -18,6 +18,7 @@ import org.onosproject.core.CoreServiceAdapter;
 import org.onosproject.core.DefaultApplicationId;
 import org.onosproject.net.ConnectPoint;
 import org.onosproject.net.DefaultHost;
+import org.onosproject.net.DeviceId;
 import org.onosproject.net.Host;
 import org.onosproject.net.HostId;
 import org.onosproject.net.HostLocation;
@@ -37,6 +38,7 @@ import org.onosproject.net.packet.DefaultInboundPacket;
 import org.onosproject.net.packet.DefaultPacketContext;
 import org.onosproject.net.packet.OutboundPacket;
 import org.onosproject.net.packet.PacketContext;
+import org.onosproject.net.packet.PacketPriority;
 import org.onosproject.net.packet.PacketProcessor;
 import org.onosproject.net.packet.PacketServiceAdapter;
 import org.onosproject.net.provider.ProviderId;
@@ -48,8 +50,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -75,6 +79,7 @@ public class AppComponentTest {
     private HostListener listener;
     private final List<FlowRule> rules = new ArrayList<>();
     private final List<OutboundPacket> emitted = new CopyOnWriteArrayList<>();
+    private final Set<TrafficSelector> requests = new HashSet<>();
     private PacketProcessor processor;
 
     @Before
@@ -83,8 +88,9 @@ public class AppComponentTest {
         app.portStatisticsService = portLoads::get;
         app.edgePortService = new EdgePortServiceAdapter() {
             @Override
-            public Iterable<ConnectPoint> getEdgePoints() {
-                return Arrays.asList(IN, OTHER_EDGE);
+            public Iterable<ConnectPoint> getEdgePoints(DeviceId device) {
+                assertEquals(IN.deviceId(), device);
+                return Collections.singletonList(IN);
             }
         };
         for (int i = 2; i <= 4; i++) {
@@ -105,11 +111,28 @@ public class AppComponentTest {
             }
 
             @Override
+            public void requestPackets(TrafficSelector selector, PacketPriority priority, ApplicationId appId, Optional<DeviceId> device) {
+                assertEquals(Optional.of(IN.deviceId()), device);
+                assertTrue(requests.add(selector));
+            }
+
+            @Override
+            public void cancelPackets(TrafficSelector selector, PacketPriority priority, ApplicationId appId, Optional<DeviceId> device) {
+                assertEquals(Optional.of(IN.deviceId()), device);
+                assertTrue(requests.remove(selector));
+            }
+
+            @Override
             public void emit(OutboundPacket packet) {
                 emitted.add(packet);
             }
         };
         app.flowRuleService = new FlowRuleServiceAdapter() {
+            @Override
+            public void removeFlowRulesById(ApplicationId owner) {
+                rules.clear();
+            }
+
             @Override
             public void apply(FlowRuleOperations installed) {
                 installed.stages().forEach(stage -> stage.forEach(op -> rules.add(op.rule())));
@@ -142,7 +165,7 @@ public class AppComponentTest {
                 return Collections.singleton(peer);
             }
         };
-        app.activate(Collections.singletonMap("backendIps", BACKENDS));
+        app.activate(withBackends(BACKENDS));
         // H4 is checked last in the initial round. Start each test at the next turn, H2.
         awaitOutputPort(14);
         emitted.clear();
@@ -250,9 +273,19 @@ public class AppComponentTest {
         assertBackend(12, CLIENT, port, 16, 102);
     }
 
+    private Map<String, Object> withBackends(String addresses) {
+        Map<String, Object> settings = policy("ROUND_ROBIN", "");
+        settings.put("backendIps", addresses);
+        return settings;
+    }
+
     private Map<String, Object> policy(String strategy, String weights) {
         Map<String, Object> config = new HashMap<>();
         config.put("backendIps", BACKENDS);
+        config.put("deviceId", IN.deviceId().toString());
+        config.put("vip", VIP.toString());
+        config.put("vipMac", VIP_MAC.toString());
+        config.put("flowTimeoutSeconds", "30");
         config.put("strategy", strategy);
         config.put("backendWeights", weights);
         return config;
@@ -354,7 +387,7 @@ public class AppComponentTest {
 
     @Test
     public void allStrategiesExcludeRemoteAndUnavailableBackends() throws Exception {
-        app.modified(Collections.singletonMap("backendIps", "10.0.0.3"));
+        app.modified(withBackends("10.0.0.3"));
         responseTimes.remove(Ip4Address.valueOf("10.0.0.3"));
         awaitNoBackend();
         Host local = hosts.get(2);
@@ -362,9 +395,11 @@ public class AppComponentTest {
                 new HostLocation(OTHER_EDGE, 0), local.ipAddresses());
         hosts.set(2, remote);
         listener.event(new HostEvent(HostEvent.Type.HOST_MOVED, remote, local));
-        app.modified(Collections.singletonMap("backendIps", BACKENDS));
+        app.modified(withBackends(BACKENDS));
         // H4 is healthy on the other switch, while H3 still fails its TCP probe.
-        awaitOutputPort(OTHER_EDGE, 6);
+        assertFalse(receive(tcp(CLIENT, 51000, VIP, VIP_MAC, 2, 100), OTHER_EDGE).isHandled());
+        assertFalse(receive(arp(VIP), OTHER_EDGE).isHandled());
+        awaitOutputPort(12);
         for (String mode : Arrays.asList("ROUND_ROBIN", "RANDOM", "WEIGHTED_ROUND_ROBIN",
                 "LEAST_BANDWIDTH", "LEAST_RESPONSE_TIME")) {
             app.modified(policy(mode, "10.0.0.3:500,10.0.0.4:500"));
@@ -383,7 +418,7 @@ public class AppComponentTest {
     @Test
     public void failedProbeExcludesBackendUntilItRecovers() throws Exception {
         Ip4Address first = Ip4Address.valueOf("10.0.0.2");
-        app.modified(Collections.singletonMap("backendIps", first.toString()));
+        app.modified(withBackends(first.toString()));
         responseTimes.remove(first);
 
         // Let the periodic probe observe the outage, then verify the no-backend packet path.
@@ -395,7 +430,7 @@ public class AppComponentTest {
         assertTrue(rules.isEmpty());
 
         // H3 can serve new flows while H2 is down. H2 rejoins after a successful probe.
-        app.modified(Collections.singletonMap("backendIps", "10.0.0.2,10.0.0.3"));
+        app.modified(withBackends("10.0.0.2,10.0.0.3"));
         awaitOutputPort(13);
         assertBackend(13, CLIENT, 51502, 2, 100);
         responseTimes.put(first, TimeUnit.MILLISECONDS.toNanos(2));
@@ -411,23 +446,20 @@ public class AppComponentTest {
     }
 
     @Test
-    public void unknownAddressIsProbedOnEveryEdgeAndFollowsHostEvents() throws Exception {
+    public void unknownAddressIsProbedOnSelectedSwitchAndFollowsHostEvents() throws Exception {
         Ip4Address ip = Ip4Address.valueOf("192.0.2.80");
-        app.modified(Collections.singletonMap("backendIps", ip.toString()));
+        app.modified(withBackends(ip.toString()));
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (emitted.size() < 2) {
+        while (emitted.isEmpty()) {
             assertTrue("Missing ARP discovery requests", System.nanoTime() < deadline);
             Thread.sleep(20);
         }
-        int index = 0;
-        for (ConnectPoint edge : Arrays.asList(IN, OTHER_EDGE)) {
-            OutboundPacket out = emitted.get(index++);
-            ARP request = (ARP) parse(out.data().array()).getPayload();
-            assertEquals(ARP.OP_REQUEST, request.getOpCode());
-            assertArrayEquals(ip.toOctets(), request.getTargetProtocolAddress());
-            assertEquals(edge.deviceId(), out.sendThrough());
-            assertEquals(output(edge.port()), out.treatment());
-        }
+        OutboundPacket out = emitted.get(0);
+        ARP request = (ARP) parse(out.data().array()).getPayload();
+        assertEquals(ARP.OP_REQUEST, request.getOpCode());
+        assertArrayEquals(ip.toOctets(), request.getTargetProtocolAddress());
+        assertEquals(IN.deviceId(), out.sendThrough());
+        assertEquals(output(IN.port()), out.treatment());
 
         Host learned = host(ip, "02:00:00:00:08:00", 21);
         responseTimes.put(ip, TimeUnit.MILLISECONDS.toNanos(1));
@@ -446,6 +478,62 @@ public class AppComponentTest {
         int count = rules.size();
         assertFalse(receive(tcp(CLIENT, 51503, VIP, VIP_MAC, 2, 100)).isHandled());
         assertEquals(count, rules.size());
+    }
+
+    @Test
+    public void rejectsIncompleteStartupAndWithdrawsServiceWhenCleared() throws Exception {
+        app.deactivate();
+        Map<String, Object> settings = policy("ROUND_ROBIN", "");
+        for (String key : Arrays.asList("deviceId", "vipMac", "backendIps", "vip", "flowTimeoutSeconds", "strategy")) {
+            Map<String, Object> incomplete = new HashMap<>(settings);
+            incomplete.remove(key);
+            try {
+                app.activate(incomplete);
+                fail("Activated without " + key);
+            } catch (IllegalArgumentException expected) {
+                assertTrue(expected.getMessage().contains(key));
+            }
+            assertNull(listener);
+            assertTrue(requests.isEmpty());
+        }
+        app.activate(settings);
+        assertEquals(2, requests.size());
+        assertArpReply(VIP, VIP_MAC);
+        awaitOutputPort(12);
+        settings.put("backendIps", "");
+        app.modified(settings);
+        assertNull(listener);
+        assertTrue(requests.isEmpty());
+        assertTrue(rules.isEmpty());
+        assertFalse(receive(arp(VIP)).isHandled());
+    }
+
+    @Test
+    public void changesVirtualAddressMacAndTimeoutAndRejectsInvalidUpdate() throws Exception {
+        Map<String, Object> settings = withBackends("10.0.0.2");
+        Ip4Address newVip = Ip4Address.valueOf("192.0.2.200");
+        MacAddress newMac = MacAddress.valueOf("02:00:00:00:01:02");
+        settings.put("vip", newVip.toString());
+        settings.put("vipMac", newMac.toString());
+        settings.put("flowTimeoutSeconds", "73");
+        app.modified(settings);
+        assertTrue(requests.contains(DefaultTrafficSelector.builder()
+                .matchEthType(Ethernet.TYPE_IPV4).matchIPDst(newVip.toIpPrefix()).build()));
+        assertEquals(2, requests.size());
+        assertFalse(receive(tcp(CLIENT, 51000, VIP, VIP_MAC, 2, 100)).isHandled());
+        assertArpReply(newVip, newMac);
+        settings.put("flowTimeoutSeconds", "0");
+        app.modified(settings);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!receive(tcp(CLIENT, 51000, newVip, newMac, 2, 100)).isHandled()) {
+            assertTrue(System.nanoTime() < deadline);
+            Thread.sleep(20);
+        }
+        assertEquals(2, rules.size());
+        assertEquals(73, rules.get(0).timeout());
+        assertEquals(selector(CLIENT, newVip, 51000, 443), rules.get(0).selector());
+        assertEquals(DefaultTrafficTreatment.builder().setIpSrc(newVip).setEthSrc(newMac)
+                .setEthDst(CLIENT_MAC).setOutput(IN.port()).build(), rules.get(1).treatment());
     }
 
     @Test

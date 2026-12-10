@@ -172,7 +172,7 @@ final class ServerDiscoveryAndSelection {
 
     // Suspended hosts and hosts without attachment points cannot receive a flow.
     private void learnHost(Host host) {
-        if (host.suspended() || host.location() == null) {
+        if (host.suspended() || host.location() == null || !config.deviceId.equals(host.location().deviceId())) {
             discovered.values().removeIf(b -> b.owner.equals(host.id()));
             return;
         }
@@ -196,17 +196,19 @@ final class ServerDiscoveryAndSelection {
     private void check(Ip4Address ip) {
         try {
             Backend backend;
+            LoadBalancingSettings settings;
             synchronized (this) {
                 // The address may have been removed after this task was scheduled.
                 if (!checks.containsKey(ip)) {
                     return;
                 }
                 // Keep this particular backend object to detect a move or replacement during the probe.
+                settings = config;
                 backend = discovered.get(ip);
             }
             // Keep looking for missing hosts as switches and edge ports become available.
             if (backend == null) {
-                requestArp(ip);
+                requestArp(ip, settings);
                 return;
             }
             // Run the potentially blocking TCP connect outside the membership lock.
@@ -257,10 +259,10 @@ final class ServerDiscoveryAndSelection {
     }
 
     // Use the virtual IP as the sender so an unknown server can reply to discovery.
-    private void requestArp(Ip4Address ip) {
-        byte[] request = ARP.buildArpRequest(AppComponent.VIP_MAC.toBytes(), AppComponent.VIP.toOctets(),
+    private void requestArp(Ip4Address ip, LoadBalancingSettings settings) {
+        byte[] request = ARP.buildArpRequest(settings.vipMac.toBytes(), settings.vip.toOctets(),
                 ip.toOctets(), Ethernet.VLAN_UNTAGGED).serialize();
-        for (ConnectPoint edge : edges.getEdgePoints()) {
+        for (ConnectPoint edge : edges.getEdgePoints(settings.deviceId)) {
             // Send each copy through its own edge port on the matching device.
             packets.emit(new DefaultOutboundPacket(edge.deviceId(),
                     DefaultTrafficTreatment.builder().setOutput(edge.port()).build(), ByteBuffer.wrap(request)));

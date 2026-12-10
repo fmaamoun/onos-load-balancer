@@ -3,6 +3,7 @@ package org.loadbalancer;
 // Felix uses these annotations to manage the component and inject its ONOS services.
 import org.apache.felix.scr.annotations.Activate;
 import org.apache.felix.scr.annotations.Component;
+import org.apache.felix.scr.annotations.ConfigurationPolicy;
 import org.apache.felix.scr.annotations.Deactivate;
 import org.apache.felix.scr.annotations.Modified;
 // Felix injects the ONOS services marked as mandatory references.
@@ -55,21 +56,27 @@ import org.loadbalancer.ServerDiscoveryAndSelection.Backend;
 // Property maps supply runtime settings, and byte buffers carry serialized packet data.
 import java.nio.ByteBuffer;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.ToLongFunction;
 
 import static org.slf4j.LoggerFactory.getLogger;
 
 // This component owns the virtual service address and installs NAT rules on the ingress switch.
-@Component(immediate = true)
+@Component(immediate = true, policy = ConfigurationPolicy.REQUIRE)
 public class AppComponent {
-    static final Ip4Address VIP = Ip4Address.valueOf("10.0.0.100");
-    static final MacAddress VIP_MAC = MacAddress.valueOf("00:00:00:00:00:14");
-    private static final int FLOW_TIMEOUT_SECONDS = 30;
-    // Request ARP queries and IPv4 packets addressed to the virtual service.
+    @Property(name = "deviceId", value = "", label = "OpenFlow switch used as the load balancer")
+    static final String DEVICE_ID = "deviceId";
+    @Property(name = "vip", value = "", label = "Virtual IPv4 address")
+    static final String VIP = "vip";
+    @Property(name = "vipMac", value = "", label = "Virtual MAC address")
+    static final String VIP_MAC = "vipMac";
+    @Property(name = "flowTimeoutSeconds", value = "", label = "Flow idle timeout in seconds (1-65535)")
+    static final String FLOW_TIMEOUT_SECONDS = "flowTimeoutSeconds";
+
     private static final TrafficSelector ARP_REQUESTS = DefaultTrafficSelector.builder()
             .matchEthType(Ethernet.TYPE_ARP).matchArpOp(ARP.OP_REQUEST).build();
-    private static final TrafficSelector VIP_PACKETS = DefaultTrafficSelector.builder()
-            .matchEthType(Ethernet.TYPE_IPV4).matchIPDst(VIP.toIpPrefix()).build();
+    private TrafficSelector vipPackets;
+    private LoadBalancingSettings active;
 
     // Keep the processor instance for removal and the application ID for flow cleanup.
     private final Logger log = getLogger(getClass());
@@ -78,11 +85,11 @@ public class AppComponent {
     private ApplicationId appId;
 
     // The order of these addresses also determines how round-robin ties are resolved.
-    @Property(name = "backendIps", value = "10.0.0.2,10.0.0.3,10.0.0.4",
+    @Property(name = "backendIps", value = "",
             label = "Comma-separated backend IPv4 addresses in selection order")
     static final String BACKEND_IPS = "backendIps";
     // Changing the policy affects the next backend selection.
-    @Property(name = "strategy", value = "ROUND_ROBIN",
+    @Property(name = "strategy", value = "",
             label = "Backend selection: ROUND_ROBIN, RANDOM, WEIGHTED_ROUND_ROBIN, LEAST_BANDWIDTH or LEAST_RESPONSE_TIME")
     static final String STRATEGY = "strategy";
     // Weights are optional and are keyed by backend IP.
@@ -125,51 +132,76 @@ public class AppComponent {
     @Reference(cardinality = ReferenceCardinality.MANDATORY_UNARY)
     protected ComponentConfigService configService;
 
-    // Start server discovery and health checks when ONOS activates the application.
     @Activate
-    protected void activate(Map<String, Object> properties) {
+    protected synchronized void activate(Map<String, Object> properties) {
         LoadBalancingSettings config = LoadBalancingSettings.parse(properties);
+        if (!config.isComplete()) {
+            throw new IllegalArgumentException("Required settings: deviceId, vip, vipMac, flowTimeoutSeconds, backendIps, strategy");
+        }
         appId = coreService.registerApplication("org.loadbalancer");
-        // Register the component settings before starting discovery with the validated configuration.
         configService.registerProperties(getClass());
-        servers = new ServerDiscoveryAndSelection(hostService, packetService, edgePortService, portStatisticsService, healthProbe);
-        servers.start(config);
-        // Register the processor before asking switches to send ARP requests and VIP traffic.
         packetService.addProcessor(processor, PacketProcessor.director(2));
-        packetService.requestPackets(ARP_REQUESTS, PacketPriority.REACTIVE, appId);
-        packetService.requestPackets(VIP_PACKETS, PacketPriority.REACTIVE, appId);
-        log.info("Started");
+        applySettings(config);
     }
 
-    // Parse the whole setting before updating server selection so a typo preserves the running configuration.
     @Modified
-    protected void modified(Map<String, Object> properties) {
+    protected synchronized void modified(Map<String, Object> properties) {
+        LoadBalancingSettings config;
         try {
-            servers.configure(LoadBalancingSettings.parse(properties));
-        // A malformed update leaves the current server list and selection policy active.
+            config = LoadBalancingSettings.parse(properties);
         } catch (IllegalArgumentException e) {
             log.warn("Rejected load balancer configuration: {}", e.getMessage());
+            return;
         }
+        if (!config.isComplete()) {
+            stopService();
+            log.info("Waiting for deviceId, vip, vipMac, flowTimeoutSeconds, backendIps and strategy");
+            return;
+        }
+        applySettings(config);
     }
 
-    // Withdraw both packet requests before detaching the processor.
-    @Deactivate
-    protected void deactivate() {
-        packetService.cancelPackets(ARP_REQUESTS, PacketPriority.REACTIVE, appId);
-        packetService.cancelPackets(VIP_PACKETS, PacketPriority.REACTIVE, appId);
-        // Detach the packet handler and stop discovery before releasing the configuration.
-        packetService.removeProcessor(processor);
+    private void applySettings(LoadBalancingSettings config) {
+        if (active != null && active.deviceId.equals(config.deviceId)
+                && active.vip.equals(config.vip) && active.vipMac.equals(config.vipMac)) {
+            servers.configure(config);
+        } else {
+            stopService();
+            servers = new ServerDiscoveryAndSelection(hostService, packetService, edgePortService,
+                    portStatisticsService, healthProbe);
+            servers.start(config);
+            vipPackets = DefaultTrafficSelector.builder()
+                    .matchEthType(Ethernet.TYPE_IPV4).matchIPDst(config.vip.toIpPrefix()).build();
+            packetService.requestPackets(ARP_REQUESTS, PacketPriority.REACTIVE, appId, Optional.of(config.deviceId));
+            packetService.requestPackets(vipPackets, PacketPriority.REACTIVE, appId, Optional.of(config.deviceId));
+        }
+        active = config;
+    }
+
+    private void stopService() {
+        if (active == null) {
+            return;
+        }
+        packetService.cancelPackets(ARP_REQUESTS, PacketPriority.REACTIVE, appId, Optional.of(active.deviceId));
+        packetService.cancelPackets(vipPackets, PacketPriority.REACTIVE, appId, Optional.of(active.deviceId));
         servers.shutdown();
-        configService.unregisterProperties(getClass(), false);
-        // Remove the NAT rules installed under this application ID.
         flowRuleService.removeFlowRulesById(appId);
+        active = null;
+    }
+
+    @Deactivate
+    protected synchronized void deactivate() {
+        stopService();
+        packetService.removeProcessor(processor);
+        configService.unregisterProperties(getClass(), false);
         log.info("Stopped");
     }
 
     // Process each incoming frame only if it was parsed and is still available.
-    private void process(PacketContext context) {
+    private synchronized void process(PacketContext context) {
         Ethernet frame = context.inPacket().parsed();
-        if (context.isHandled() || frame == null) {
+        if (active == null || context.isHandled() || frame == null
+                || !active.deviceId.equals(context.inPacket().receivedFrom().deviceId())) {
             return;
         }
         // Dispatch address resolution and IPv4 forwarding to their respective handlers.
@@ -178,7 +210,7 @@ public class AppComponent {
         } else if (frame.getEtherType() == Ethernet.TYPE_IPV4 && frame.getPayload() instanceof IPv4) {
             IPv4 ip = (IPv4) frame.getPayload();
             // A complete datagram is needed to rewrite and serialize the packet for the backend.
-            if (ip.getDestinationAddress() == VIP.toInt() && !ip.isTruncated()) {
+            if (ip.getDestinationAddress() == active.vip.toInt() && !ip.isTruncated()) {
                 forwardToBackend(context, frame, ip);
             }
         }
@@ -191,8 +223,8 @@ public class AppComponent {
         }
         Ip4Address target = Ip4Address.valueOf(arp.getTargetProtocolAddress());
         // The VIP has its own virtual MAC, so it needs no host lookup.
-        MacAddress mac = VIP_MAC;
-        if (!VIP.equals(target)) {
+        MacAddress mac = active.vipMac;
+        if (!active.vip.equals(target)) {
             mac = hostService.getHostsByIp(target).stream()
                     .filter(host -> host.vlan().toShort() == frame.getVlanID())
                     .map(Host::mac).findFirst().orElse(null);
@@ -213,7 +245,7 @@ public class AppComponent {
         Ip4Address clientIp = Ip4Address.valueOf(ip.getSourceAddress());
         // Match the client as the source on requests and as the destination on replies.
         TrafficSelector.Builder forward = ipSelector(ip.getProtocol())
-                .matchIPSrc(clientIp.toIpPrefix()).matchIPDst(VIP.toIpPrefix());
+                .matchIPSrc(clientIp.toIpPrefix()).matchIPDst(active.vip.toIpPrefix());
         TrafficSelector.Builder reverse = ipSelector(ip.getProtocol()).matchIPDst(clientIp.toIpPrefix());
         // A TCP flow rule needs both ports from the decoded header.
         if (ip.getProtocol() == IPv4.PROTOCOL_TCP) {
@@ -254,7 +286,7 @@ public class AppComponent {
                 .setEthDst(backend.mac).setIpDst(backend.ip).setOutput(backend.location.port()).build();
         // SNAT makes replies come from the VIP and sends them to the client's MAC and ingress port.
         TrafficTreatment snat = DefaultTrafficTreatment.builder()
-                .setIpSrc(VIP).setEthSrc(VIP_MAC).setEthDst(frame.getSourceMAC()).setOutput(ingress.port()).build();
+                .setIpSrc(active.vip).setEthSrc(active.vipMac).setEthDst(frame.getSourceMAC()).setOutput(ingress.port()).build();
         // Install DNAT first so a translated reply cannot trigger a client ACK before DNAT is ready.
         flowRuleService.apply(FlowRuleOperations.builder()
                 .add(rule(ingress.deviceId(), forward.build(), dnat)).newStage()
@@ -282,7 +314,7 @@ public class AppComponent {
     private FlowRule rule(DeviceId device, TrafficSelector selector, TrafficTreatment treatment) {
         return DefaultFlowRule.builder().forDevice(device).fromApp(appId)
                 .withSelector(selector).withTreatment(treatment)
-                .withPriority(100).makeTemporary(FLOW_TIMEOUT_SECONDS).build();
+                .withPriority(100).makeTemporary(active.flowTimeoutSeconds).build();
     }
 
     // The frame already contains the rewritten headers, so the packet-out only needs an output port.

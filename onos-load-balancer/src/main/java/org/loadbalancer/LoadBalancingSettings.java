@@ -1,6 +1,8 @@
 package org.loadbalancer;
 
 import org.onlab.packet.Ip4Address;
+import org.onlab.packet.MacAddress;
+import org.onosproject.net.DeviceId;
 import org.loadbalancer.ServerDiscoveryAndSelection.Backend;
 
 // Collections keep a stable address order and associate weights with IPs.
@@ -18,20 +20,49 @@ import java.util.function.ToLongFunction;
 final class LoadBalancingSettings {
     private enum Mode { ROUND_ROBIN, RANDOM, WEIGHTED_ROUND_ROBIN, LEAST_BANDWIDTH, LEAST_RESPONSE_TIME }
 
+    final DeviceId deviceId;
+    final Ip4Address vip;
+    final MacAddress vipMac;
+    final int flowTimeoutSeconds;
     final List<Ip4Address> addresses;
     private final Mode mode;
     private final Map<Ip4Address, Integer> weights;
 
     // Keep the validated settings read-only while switches use them for new flows.
-    private LoadBalancingSettings(Set<Ip4Address> addresses, Mode mode, Map<Ip4Address, Integer> weights) {
+    private LoadBalancingSettings(DeviceId deviceId, Ip4Address vip, MacAddress vipMac, int flowTimeoutSeconds,
+                                  Set<Ip4Address> addresses, Mode mode, Map<Ip4Address, Integer> weights) {
+        this.deviceId = deviceId;
+        this.vip = vip;
+        this.vipMac = vipMac;
+        this.flowTimeoutSeconds = flowTimeoutSeconds;
         this.addresses = Collections.unmodifiableList(new ArrayList<>(addresses));
         this.mode = mode;
         this.weights = Collections.unmodifiableMap(weights);
     }
 
     static LoadBalancingSettings parse(Map<String, Object> properties) {
-        // Declarative Services supplies the declared default backendIps on activation.
-        String ips = setting(properties, AppComponent.BACKEND_IPS, null);
+        String deviceText = setting(properties, AppComponent.DEVICE_ID);
+        DeviceId deviceId = null;
+        if (!deviceText.isEmpty()) {
+            if (!deviceText.matches("of:[0-9a-fA-F]{16}")) {
+                throw new IllegalArgumentException("deviceId must be of: followed by 16 hexadecimal digits");
+            }
+            deviceId = DeviceId.deviceId(deviceText.toLowerCase(java.util.Locale.ROOT));
+        }
+        String vipText = setting(properties, AppComponent.VIP);
+        Ip4Address vip = vipText.isEmpty() ? null : ipv4(vipText);
+        String macText = setting(properties, AppComponent.VIP_MAC);
+        MacAddress vipMac = macText.isEmpty() ? null : MacAddress.valueOf(macText);
+        String timeoutText = setting(properties, AppComponent.FLOW_TIMEOUT_SECONDS);
+        int timeout = 0;
+        if (!timeoutText.isEmpty()) {
+            timeout = Integer.parseInt(timeoutText);
+            if (timeout < 1 || timeout > 65535) {
+                throw new IllegalArgumentException("flowTimeoutSeconds must be between 1 and 65535");
+            }
+        }
+
+        String ips = setting(properties, AppComponent.BACKEND_IPS);
         Set<Ip4Address> addresses = new LinkedHashSet<>();
         if (!ips.isEmpty()) {
             // Preserve the configured order and collapse repeated addresses.
@@ -41,21 +72,25 @@ final class LoadBalancingSettings {
         }
 
         // Resolve the strategy name before validating its weight entries.
-        String name = setting(properties, AppComponent.STRATEGY, "ROUND_ROBIN");
+        String name = setting(properties, AppComponent.STRATEGY);
         Mode mode;
         try {
-            mode = Mode.valueOf(name);
+            mode = name.isEmpty() ? null : Mode.valueOf(name);
         } catch (IllegalArgumentException e) {
             // Report the name that prevented the new settings from being applied.
             throw new IllegalArgumentException("Unknown strategy '" + name + "'");
         }
-        Map<Ip4Address, Integer> weights = parseWeights(setting(properties, AppComponent.BACKEND_WEIGHTS, ""), addresses);
-        return new LoadBalancingSettings(addresses, mode, weights);
+        Map<Ip4Address, Integer> weights = parseWeights(setting(properties, AppComponent.BACKEND_WEIGHTS), addresses);
+        return new LoadBalancingSettings(deviceId, vip, vipMac, timeout, addresses, mode, weights);
     }
 
-    // ONOS component properties arrive in a map; these three settings expect text.
-    private static String setting(Map<String, Object> properties, String key, String fallback) {
-        Object value = properties.getOrDefault(key, fallback);
+    boolean isComplete() {
+        return deviceId != null && vip != null && vipMac != null && flowTimeoutSeconds > 0 && !addresses.isEmpty() && mode != null;
+    }
+
+    // An absent property and an explicitly empty property both mean unset.
+    private static String setting(Map<String, Object> properties, String key) {
+        Object value = properties.getOrDefault(key, "");
         if (!(value instanceof String)) {
             throw new IllegalArgumentException(key + " must be a string");
         }
