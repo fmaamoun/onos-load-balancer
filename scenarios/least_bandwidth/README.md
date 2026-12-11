@@ -34,7 +34,6 @@ sh sleep 30
 sh ovs-ofctl -O OpenFlow13 dump-flows s1 | grep 'tp_dst=8001'
 h1 for i in $(seq 6); do curl --noproxy '*' -fsS --max-time 5 http://10.0.3.100:8000/; done
 sh echo "End of experiment"
-
 ```
 
 The first two lines start UDP receivers; `load` sends background traffic at a requested 20 Mbps. The flow dump identifies the selected UDP backend, and the six HTTP requests test the new-flow selection.
@@ -44,12 +43,6 @@ The final `sh echo` marks the end of the experiment and ensures the preceding HT
 ## Expected result
 
 The UDP rule should show a destination rewrite to `10.0.3.2` (h2) or `10.0.3.3` (h3). While that background flow is active, new HTTP connections should preferentially select the other server. Ideally, all six responses come from the less-loaded server. Either assignment is valid; record the actual output.
-
-Example UDP flow (abbreviated; counters and other fields omitted):
-
-```text
-udp,nw_src=10.0.3.90,nw_dst=10.0.3.100,tp_dst=8001 ... actions=...,set_field:10.0.3.2->ip_dst,...,output:3
-```
 
 Example HTTP output while h2 receives the background UDP traffic:
 

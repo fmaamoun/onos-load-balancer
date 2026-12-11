@@ -33,9 +33,7 @@ Press Enter if the last pasted command is still waiting for input.
 
 ## Expected result
 
-The counts for `h2`, `h3` and `h4` may vary between runs. They should add up to 30 if every request succeeds.
-
-Example output (counts vary between runs):
+The counts for `h2`, `h3` and `h4` may vary between runs. They should add up to 30 if every request succeeds :
 
 ```text
 10 h2 10.0.1.2

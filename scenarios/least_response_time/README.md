@@ -33,9 +33,7 @@ Press Enter if the last pasted command is still waiting for input.
 
 ## Expected result
 
-All six responses should ideally come from `h2` (`10.0.4.2`), the backend with the smallest configured link delay. The configured delays are 3 ms, 15 ms and 50 ms; these are not measured TCP handshake times.
-
-Expected HTTP output:
+All six responses should ideally come from `h2` (`10.0.4.2`), the backend with the smallest configured link delay :
 
 ```text
 h2 10.0.4.2

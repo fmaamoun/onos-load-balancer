@@ -33,9 +33,7 @@ Press Enter if the last pasted command is still waiting for input.
 
 ## Expected result
 
-The responses should alternate between `h2` and `h3` (three connections each). Keep the original order; do not sort the output.
-
-Example output:
+The responses should alternate between `h2` and `h3` (three connections each) :
 
 ```text
 h2 10.0.0.2
