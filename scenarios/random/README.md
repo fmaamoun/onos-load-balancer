@@ -6,6 +6,8 @@
 
 Solid links carry client traffic; dashed links identify the OpenFlow control connection and direct health-check links in the VM root network namespace.
 
+The three backend data links are each configured at 100 Mbps. The client link is configured at 300 Mbps, matching the aggregate nominal backend link capacity. Random selection is independent of link bandwidth; each eligible backend has the same selection probability.
+
 ## Step 1 — Configure ONOS
 
 Make sure ONOS is running, `org.loadbalancer` and `org.onosproject.openflow` are active, and `org.onosproject.fwd` and `org.onosproject.proxyarp` are inactive. Exit any previous Mininet scenario first.
