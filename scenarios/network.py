@@ -13,7 +13,7 @@ from mininet.net import Mininet
 from mininet.node import RemoteController
 
 
-def run(topology_file, backend_links, *, second_client=False):
+def run(topology_file, backend_links, *, second_client=False, client_bw=200):
     config_file = Path(topology_file).with_name("config.txt")
     settings = {}
     for line in config_file.read_text().splitlines():
@@ -40,7 +40,7 @@ def run(topology_file, backend_links, *, second_client=False):
             net.addController("c0", controller=RemoteController, ip="127.0.0.1", port=6653)
             switch = net.addSwitch("s1", dpid=dpid, protocols="OpenFlow13")
             client = net.addHost("h1", ip=f"{subnet[1]}/25")
-            net.addLink(client, switch, bw=200)
+            net.addLink(client, switch, bw=client_bw)
             if second_client:
                 load_client = net.addHost("load", ip=f"{subnet[90]}/25")
                 net.addLink(load_client, switch, bw=200)
