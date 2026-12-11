@@ -1,65 +1,99 @@
 """Shared Mininet setup for the ONOS strategy examples."""
 
+import re
 import subprocess
 import sys
-from ipaddress import IPv4Network
+from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from mininet.cli import CLI
-from mininet.link import TCLink
+from mininet.link import TCIntf, TCLink
 from mininet.log import setLogLevel
 from mininet.net import Mininet
 from mininet.node import RemoteController
 
 
-def run(topology_file, backend_links, *, second_client=False, client_bw=200, load_bw=200):
-    config_file = Path(topology_file).with_name("config.txt")
-    settings = {}
-    for line in config_file.read_text().splitlines():
-        command = line.split(maxsplit=2)
-        if len(command) == 3 and command[0] == "config:property-set":
-            settings[command[1]] = command[2]
+def _validate_topology(controller, switch, subnet, clients, backends):
+    network = IPv4Network(subnet)
+    if network.prefixlen > 29:
+        raise ValueError(f"{network} needs room for a data subnet and a /30 probe link")
+    data_net, probe_net = network.subnets()
+    if not backends or len(backends) > probe_net.num_addresses // 4:
+        raise ValueError(f"Expected 1 to {probe_net.num_addresses // 4} backends in {network}")
 
-    try:
-        addresses = [ip.strip() for ip in settings["backendIps"].split(",")]
-        device_id = settings["deviceId"]
-    except KeyError as error:
-        raise ValueError(f"{config_file}: missing property {error.args[0]}") from error
+    controller_ip = IPv4Address(controller["ip"])
+    if controller_ip in probe_net:
+        raise ValueError(f"Controller IP {controller_ip} overlaps the probe subnet {probe_net}")
+    port = controller["port"]
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("Controller port must be an integer between 1 and 65535")
+    if not re.fullmatch(r"[a-fA-F0-9]{16}", switch["dpid"]):
+        raise ValueError("Switch DPID must contain 16 hexadecimal digits")
+    if not re.fullmatch(r"OpenFlow1[0-5](,OpenFlow1[0-5])*", switch["protocols"]):
+        raise ValueError("Expected an Open vSwitch OpenFlow protocol list")
 
-    if len(addresses) != len(backend_links):
-        raise ValueError(f"{config_file}: each backend needs a link in topology.py")
-    subnet = IPv4Network(settings["vip"] + "/24", strict=False)
-    dpid = device_id.split(":")[1]
+    names = {"probe"}
+    for node in (controller, switch, *clients, *backends):
+        name = node["name"]
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", name) or name in names:
+            raise ValueError(f"Invalid, reserved or duplicate node name: {name!r}")
+        names.add(name)
 
+    addresses = {controller_ip}
+    for host in (*clients, *backends):
+        name = host["name"]
+        ip = IPv4Address(host["ip"])
+        if ip not in data_net or ip in (data_net.network_address, data_net.broadcast_address):
+            raise ValueError(f"{name}: {ip} must be a usable host in {data_net} "
+                             f"({probe_net} is reserved for probes)")
+        if ip in addresses:
+            raise ValueError(f"{name}: duplicate IPv4 address {ip}")
+        addresses.add(ip)
+        bw = host["bw"]
+        if type(bw) not in (int, float) or not 0 < bw <= TCIntf.bwParamMax:
+            raise ValueError(f"{name}: bandwidth must be in (0, {TCIntf.bwParamMax}] Mbps")
+        delay = host.get("delay")
+        if delay is not None and not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?(?:us|ms|s)", str(delay)):
+            raise ValueError(f"{name}: expected a link delay such as '3ms'")
+        if len(f"{name}-eth1") > 15:
+            raise ValueError(f"{name}: host interface name exceeds the Linux 15-character limit")
+
+    if len(f"{switch['name']}-eth{len(clients) + len(backends)}") > 15:
+        raise ValueError("Switch interface name exceeds the Linux 15-character limit")
+    return data_net, probe_net
+
+
+def run(*, controller, switch, subnet, clients, backends):
+    """Attach hosts to one switch and give each backend a direct /30 probe link."""
+    data_net, probe_net = _validate_topology(controller, switch, subnet, clients, backends)
     setLogLevel("info")
     net = Mininet(controller=None, link=TCLink, ipBase=str(subnet))
     processes = []
     with TemporaryDirectory(prefix="onos-backends-") as directory:
         try:
-            net.addController("c0", controller=RemoteController, ip="127.0.0.1", port=6653)
-            switch = net.addSwitch("s1", dpid=dpid, protocols="OpenFlow13")
-            client = net.addHost("h1", ip=f"{subnet[1]}/25")
-            net.addLink(client, switch, bw=client_bw)
-            if second_client:
-                load_client = net.addHost("load", ip=f"{subnet[90]}/25")
-                net.addLink(load_client, switch, bw=load_bw)
+            net.addController(controller=RemoteController, **controller)
+            datapath = net.addSwitch(**switch)
 
-            # ONOS opens its health-check sockets in the machine's network namespace.
+            def attach(spec):
+                host = net.addHost(spec["name"], ip=f"{spec['ip']}/{data_net.prefixlen}")
+                net.addLink(host, datapath, bw=spec["bw"], delay=spec.get("delay"))
+                return host
+
+            for client in clients:
+                attach(client)
+
+            # ONOS opens its probe sockets in the root network namespace.
             probe = net.addHost("probe", inNamespace=False, ip=None)
             servers = []
-            for index, (ip, link) in enumerate(zip(addresses, backend_links)):
-                host = net.addHost(f"h{index + 2}", ip=f"{ip}/25")
-                net.addLink(host, switch, **link)
-
-                # One /30 for each probe link, from the upper half of the same /24.
-                base = 128 + 4 * index
-                gateway = str(subnet[base + 2])
+            for backend, link_net in zip(backends, probe_net.subnets(new_prefix=30)):
+                host = attach(backend)
+                gateway = str(link_net[2])
                 probe_link = net.addLink(
-                    probe, host, params1={"ip": f"{subnet[base + 1]}/30"},
-                    params2={"ip": f"{gateway}/30"}, delay=link.get("delay"),
+                    probe, host, params1={"ip": f"{link_net[1]}/30"},
+                    params2={"ip": f"{gateway}/30"}, delay=backend.get("delay"),
                 )
-                servers.append((host, ip, gateway, probe_link.intf1.name))
+                servers.append((host, backend["ip"], gateway, probe_link.intf1.name))
 
             net.start()
             for host, ip, gateway, interface in servers:

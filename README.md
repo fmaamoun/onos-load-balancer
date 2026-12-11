@@ -90,6 +90,10 @@ Each scenario directory contains:
 - `topology.svg` — Network topology diagram.
 - `README.md` — Experiment instructions and expected results.
 
+Each `topology.py` specifies the controller, switch DPID, IPv4 subnet, clients, backends and link settings. The shared Mininet generator uses the lower half of the subnet for data and allocates one /30 from the upper half to each backend for TCP health checks on port 8000. A backend’s optional delay applies to both its data and probe links.
+
+Apply `config.txt` separately in the ONOS CLI. When editing a scenario, match the ONOS device ID and backend IPs to the switch and servers declared in `topology.py`. Choose an unused VIP in the data subnet.
+
 ## 6. Run an experiment
 
 Select a scenario and follow its README to configure ONOS, launch the Mininet topology in Terminal 3 and run the experiment.

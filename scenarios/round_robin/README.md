@@ -4,7 +4,7 @@
 
 ![Network topology for Round Robin](topology.svg)
 
-Solid links carry client traffic; dashed links identify the OpenFlow control connection and direct health-check links in the VM root network namespace.
+Solid links carry client traffic. Dashed links identify the OpenFlow control connection and direct health-check links in the VM root network namespace.
 
 ## Step 1 — Configure ONOS
 
@@ -18,38 +18,38 @@ config:list "(service.pid=org.loadbalancer.AppComponent)"
 
 ## Step 2 — Start the topology
 
-From the repository root in an Ubuntu terminal:
+Mininet builds the network from [topology.py](topology.py). Launch it from the repository root in an Ubuntu terminal.
 
 ```text
 sudo mn -c
 sudo python3 -m scenarios.round_robin.topology
 ```
 
-In the ONOS CLI, run `log:tail` and wait until h2 and h3 are reported as `UP` for the current subnet (10.0.0.0/24). Press Ctrl+C to leave the log display.
+In the ONOS CLI, run `log:tail` and wait until ONOS reports `10.0.0.2` (b1) and `10.0.0.3` (b2) as `UP`. Press Ctrl+C to leave the log display.
 
 ## Step 3 — Run the experiment
 
 Run the following in Mininet:
 
 ```text
-h1 for i in $(seq 6); do curl --noproxy '*' -fsS --max-time 5 http://10.0.0.100:8000/; done
+c1 for i in $(seq 6); do curl --noproxy '*' -fsS --max-time 5 http://10.0.0.100:8000/; done
 ```
 
 Press Enter if the last pasted command is still waiting for input.
 
 ## Expected result
 
-The responses should alternate between `h2` and `h3` (three connections each) :
+The responses should alternate between `b1` and `b2` (three connections each).
 
 ```text
-h2 10.0.0.2
-h3 10.0.0.3
-h2 10.0.0.2
-h3 10.0.0.3
-h2 10.0.0.2
-h3 10.0.0.3
+b1 10.0.0.2
+b2 10.0.0.3
+b1 10.0.0.2
+b2 10.0.0.3
+b1 10.0.0.2
+b2 10.0.0.3
 ```
 
-The sequence may also start with `h3`.
+The sequence may also start with `b2`.
 
 When finished, type `exit` in Mininet to stop the topology before starting another scenario.
