@@ -2,7 +2,8 @@ from scenarios.network import run
 
 
 def main():
-    run(__file__, [{"bw": 150}, {"bw": 100}, {"bw": 50}])
+    # Equal backend link bandwidth; WRR weights model relative server capacity.
+    run(__file__, [{"bw": 100}, {"bw": 100}, {"bw": 100}])
 
 
 if __name__ == "__main__":
