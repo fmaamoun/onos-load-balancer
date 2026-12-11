@@ -1,0 +1,90 @@
+# ONOS Load Balancer
+
+SDN-based server load balancing application developed for the **34359 Software Defined Networking course at DTU**.
+
+The application uses ONOS and OpenFlow to distribute network flows across multiple backend servers through a single virtual IP address (VIP). It supports five load-balancing strategies, dynamic backend discovery and periodic TCP health checks.
+
+## 1. Prerequisites
+
+- DTU SDN Ubuntu virtual machine
+- ONOS 2.7.0
+- Java 11 and Maven
+- Mininet and Open vSwitch
+- Python 3 and curl
+- iperf 2 (for the Least Bandwidth scenario)
+
+## 2. Clone the repository
+
+In an Ubuntu terminal:
+
+```bash
+cd ~/Desktop
+git clone https://github.com/fmaamoun/onos-load-balancer.git
+cd onos-load-balancer
+```
+
+## 3. Start ONOS
+
+In Terminal 1:
+
+```bash
+cd ~/onos
+bazel run onos-local -- clean
+```
+
+Keep this terminal running throughout the experiments.
+
+## 4. Build and install the application
+
+In Terminal 2:
+
+```bash
+cd ~/Desktop/onos-load-balancer
+mvn -f onos-load-balancer/pom.xml clean package
+```
+
+Install the generated OAR file:
+
+```bash
+onos-app localhost install onos-load-balancer/target/onos-load-balancer-1.0-SNAPSHOT.oar
+```
+
+Open the ONOS CLI:
+
+```bash
+onos localhost
+```
+
+Configure the required applications in the ONOS CLI:
+
+```text
+app activate org.onosproject.openflow
+app deactivate org.onosproject.fwd
+app deactivate org.onosproject.proxyarp
+app activate org.loadbalancer
+```
+
+## 5. Available scenarios
+
+| Strategy | Description |
+|---|---|
+| [Round Robin](scenarios/round_robin/) | Alternates connections between servers. |
+| [Random](scenarios/random/) | Selects a server randomly. |
+| [Weighted Round Robin](scenarios/weighted_round_robin/) | Distributes connections according to configured weights. |
+| [Least Bandwidth](scenarios/least_bandwidth/) | Selects the backend with the lowest measured switch-port traffic. |
+| [Least Response Time](scenarios/least_response_time/) | Selects the backend with the shortest measured TCP connection time. |
+
+Each scenario directory contains:
+
+- `topology.py` — Mininet topology.
+- `config.txt` — ONOS CLI configuration commands.
+- `topology.svg` — Network topology diagram.
+- `README.md` — Experiment instructions and expected results.
+
+## 6. Run an experiment
+
+Select a scenario and follow its README to configure ONOS, launch the Mininet topology in Terminal 3 and run the experiment.
+
+To switch scenarios, exit Mininet, apply the new configuration and launch the corresponding topology.
+
+No recompilation, ONOS restart or manual `.cfg` file installation is required.
