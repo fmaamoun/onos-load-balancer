@@ -1,5 +1,11 @@
 # Random
 
+## Network topology
+
+![Network topology for Random](topology.svg)
+
+Solid links carry client traffic; dashed links identify the OpenFlow control connection and direct health-check links in the VM root network namespace.
+
 ## Step 1 — Configure ONOS
 
 Make sure ONOS is running, `org.loadbalancer` and `org.onosproject.openflow` are active, and `org.onosproject.fwd` and `org.onosproject.proxyarp` are inactive. Exit any previous Mininet scenario first.
