@@ -10,7 +10,7 @@ Solid links carry client traffic. Dashed links identify the OpenFlow control con
 
 Make sure ONOS is running, `org.loadbalancer` and `org.onosproject.openflow` are active, and `org.onosproject.fwd` and `org.onosproject.proxyarp` are inactive. Exit any previous Mininet scenario first.
 
-Copy all commands from [config.txt](config.txt) into the ONOS CLI and press Enter if the last line is not executed. Verify the configuration with:
+Copy all commands from [config.txt](config.txt) into the ONOS CLI. Verify the configuration with:
 
 ```text
 config:list "(service.pid=org.loadbalancer.AppComponent)"
@@ -34,8 +34,6 @@ Run the following in Mininet:
 ```text
 c1 for i in $(seq 6); do curl --noproxy '*' -fsS --max-time 5 http://10.0.2.100:8000/; done | sort | uniq -c
 ```
-
-Press Enter if the last pasted command is still waiting for input.
 
 ## Expected result
 
