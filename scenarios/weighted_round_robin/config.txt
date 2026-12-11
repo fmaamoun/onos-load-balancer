@@ -1,0 +1,9 @@
+config:edit org.loadbalancer.AppComponent
+config:property-set deviceId of:0000000000000003
+config:property-set vip 10.0.2.100
+config:property-set vipMac 02:00:00:00:02:14
+config:property-set backendIps 10.0.2.2,10.0.2.3,10.0.2.4
+config:property-set flowTimeoutSeconds 30
+config:property-set strategy WEIGHTED_ROUND_ROBIN
+config:property-set backendWeights 10.0.2.2:3,10.0.2.3:2,10.0.2.4:1
+config:update

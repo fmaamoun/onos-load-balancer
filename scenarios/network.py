@@ -2,7 +2,6 @@
 
 import subprocess
 import sys
-from configparser import ConfigParser
 from ipaddress import IPv4Network
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,15 +14,23 @@ from mininet.node import RemoteController
 
 
 def run(topology_file, backend_links, *, second_client=False):
-    config = ConfigParser(interpolation=None)
-    cfg = Path(topology_file).with_name("org.loadbalancer.AppComponent.cfg")
-    config.read_string("[network]\n" + cfg.read_text())
-    settings = config["network"]
-    addresses = [ip.strip() for ip in settings["backendIps"].split(",")]
+    config_file = Path(topology_file).with_name("config.txt")
+    settings = {}
+    for line in config_file.read_text().splitlines():
+        command = line.split(maxsplit=2)
+        if len(command) == 3 and command[0] == "config:property-set":
+            settings[command[1]] = command[2]
+
+    try:
+        addresses = [ip.strip() for ip in settings["backendIps"].split(",")]
+        device_id = settings["deviceId"]
+    except KeyError as error:
+        raise ValueError(f"{config_file}: missing property {error.args[0]}") from error
+
     if len(addresses) != len(backend_links):
-        raise ValueError(f"{cfg}: each backend needs a link in topology.py")
+        raise ValueError(f"{config_file}: each backend needs a link in topology.py")
     subnet = IPv4Network(settings["vip"] + "/24", strict=False)
-    dpid = settings["deviceId"].split(":")[1]
+    dpid = device_id.split(":")[1]
 
     setLogLevel("info")
     net = Mininet(controller=None, link=TCLink, ipBase=str(subnet))

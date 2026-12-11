@@ -1,0 +1,9 @@
+config:edit org.loadbalancer.AppComponent
+config:property-set deviceId of:0000000000000005
+config:property-set vip 10.0.4.100
+config:property-set vipMac 02:00:00:00:04:14
+config:property-set backendIps 10.0.4.2,10.0.4.3,10.0.4.4
+config:property-set flowTimeoutSeconds 30
+config:property-set strategy LEAST_RESPONSE_TIME
+config:property-set backendWeights 10.0.4.2:1,10.0.4.3:1,10.0.4.4:1
+config:update
