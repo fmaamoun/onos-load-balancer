@@ -35,4 +35,17 @@ Press Enter if the last pasted command is still waiting for input.
 
 The responses should alternate between `h2` and `h3` (three connections each). Keep the original order; do not sort the output.
 
+Example output:
+
+```text
+h2 10.0.0.2
+h3 10.0.0.3
+h2 10.0.0.2
+h3 10.0.0.3
+h2 10.0.0.2
+h3 10.0.0.3
+```
+
+The sequence may also start with `h3`.
+
 When finished, type `exit` in Mininet to stop the topology before starting another scenario.

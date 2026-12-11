@@ -45,4 +45,24 @@ The final `sh echo` marks the end of the experiment and ensures the preceding HT
 
 The UDP rule should show a destination rewrite to `10.0.3.2` (h2) or `10.0.3.3` (h3). While that background flow is active, new HTTP connections should preferentially select the other server. Ideally, all six responses come from the less-loaded server. Either assignment is valid; record the actual output.
 
+Example UDP flow (abbreviated; counters and other fields omitted):
+
+```text
+udp,nw_src=10.0.3.90,nw_dst=10.0.3.100,tp_dst=8001 ... actions=...,set_field:10.0.3.2->ip_dst,...,output:3
+```
+
+Example HTTP output while h2 receives the background UDP traffic:
+
+```text
+h3 10.0.3.3
+h3 10.0.3.3
+h3 10.0.3.3
+h3 10.0.3.3
+h3 10.0.3.3
+h3 10.0.3.3
+End of experiment
+```
+
+If the UDP flow is sent to h3 instead, the HTTP requests should preferentially select h2.
+
 When finished, type `exit` in Mininet to stop the topology before starting another scenario.
