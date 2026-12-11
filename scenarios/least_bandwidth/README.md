@@ -33,11 +33,13 @@ load iperf -c 10.0.3.100 -u -p 8001 -b 20M -t 120 >/tmp/onos-iperf-load.log 2>&1
 sh sleep 30
 sh ovs-ofctl -O OpenFlow13 dump-flows s1 | grep 'tp_dst=8001'
 h1 for i in $(seq 6); do curl --noproxy '*' -fsS --max-time 5 http://10.0.3.100:8000/; done
+sh echo "End of experiment"
+
 ```
 
 The first two lines start UDP receivers; `load` sends background traffic at a requested 20 Mbps. The flow dump identifies the selected UDP backend, and the six HTTP requests test the new-flow selection.
 
-Press Enter if the last pasted command is still waiting for input.
+The final `sh echo` marks the end of the experiment and ensures the preceding HTTP test line is submitted when pasting the block. Press Enter if the echo itself is still waiting for input.
 
 ## Expected result
 
