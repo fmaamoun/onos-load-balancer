@@ -1,5 +1,14 @@
 # ONOS Load Balancer
 
+![ONOS 2.7.0](https://img.shields.io/badge/ONOS-2.7.0-006699?style=flat-square)
+![Java 11](https://img.shields.io/badge/Java-11-ED8B00?style=flat-square&logo=openjdk&logoColor=white)
+![Python 3](https://img.shields.io/badge/Python-3-3776AB?style=flat-square&logo=python&logoColor=white)
+![OpenFlow 1.3](https://img.shields.io/badge/OpenFlow-1.3-5470A0?style=flat-square)
+![Mininet](https://img.shields.io/badge/Emulation-Mininet-2E8B57?style=flat-square)
+![Maven](https://img.shields.io/badge/Build-Maven-C71A36?style=flat-square&logo=apachemaven&logoColor=white)
+![Load balancing strategies](https://img.shields.io/badge/Strategies-5-6F42C1?style=flat-square)
+![DTU course 34359](https://img.shields.io/badge/DTU-34359%20SDN-990000?style=flat-square)
+
 SDN-based server load balancing application developed for the **34359 Software Defined Networking course at DTU**.
 
 The application uses ONOS and OpenFlow to distribute network flows across multiple backend servers through a single virtual IP address (VIP). It supports five load-balancing strategies, dynamic backend discovery and periodic TCP health checks.
