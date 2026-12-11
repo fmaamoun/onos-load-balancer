@@ -6,8 +6,6 @@
 
 Solid links carry client traffic; dashed links identify the OpenFlow control connection and direct health-check links in the VM root network namespace.
 
-All four data links (h1, load, h2 and h3) are configured at 100 Mbps each, giving an aggregate nominal link capacity of 200 Mbps on both sides of the switch. Equal backend link capacities make the measured port traffic rates directly comparable. The background UDP stream requests 20 Mbps, well below its 100 Mbps link capacity. This is a relative load test, not a saturation test.
-
 ## Step 1 — Configure ONOS
 
 Make sure ONOS is running, `org.loadbalancer` and `org.onosproject.openflow` are active, and `org.onosproject.fwd` and `org.onosproject.proxyarp` are inactive. Exit any previous Mininet scenario first.
