@@ -16,7 +16,7 @@ Weighted Round Robin assigns new connections in proportion to statically configu
 | h3 (10.0.2.3) | 4 vCPU | 100 Mbps | 2 | 33.3% |
 | h4 (10.0.2.4) | 2 vCPU | 100 Mbps | 1 | 16.7% |
 
-All backend data links have the same bandwidth; the client data link remains at 200 Mbps to provide a common ingress capacity. The CPU values are illustrative design assumptions, not actual CPU allocations or measured processing rates in Mininet. ONOS reads the weights from `config.txt`; it does not measure CPU or RAM usage.
+All three backend data links have the same bandwidth (100 Mbps each). The client data link is configured at 300 Mbps, matching their aggregate nominal bandwidth so that the client link does not impose a lower aggregate rate limit. The small sequential HTTP requests in this experiment do not saturate these links. The CPU values are illustrative design assumptions, not actual CPU allocations or measured processing rates in Mininet. ONOS reads the weights from `config.txt`; it does not measure CPU or RAM usage.
 
 This experiment validates the distribution of new TCP connections according to the configured weights. It does not measure the performance benefits of heterogeneous server hardware.
 
